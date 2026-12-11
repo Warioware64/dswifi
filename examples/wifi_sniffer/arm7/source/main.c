@@ -153,6 +153,9 @@ int main(int argc, char *argv[])
 
     fifoInit();
 
+    // Enable the system counter
+    systemCounterSetup();
+
     Arm7Mark(ARM7_MARK_FIFO);
 
     installSoundFIFO();
@@ -170,9 +173,9 @@ int main(int argc, char *argv[])
     // console is pressed. It has no effect in a DS.
     setPowerButtonCB(power_button_callback);
 
-    // Read current date from the RTC and setup an interrupt to update the time
+    // Read current date from the RTC and setup a task to update the time
     // regularly.
-    initClockIRQTimer(LIBNDS_DEFAULT_TIMER_RTC);
+    initClockIRQSystemTask();
 
     // Now that the FIFO is setup we can start sending input data to the ARM9.
     irqSet(IRQ_VBLANK, vblank_handler);
