@@ -53,6 +53,31 @@ bool Wifi_LwipInstalled(void);
 /// The stack's side: its table handed to the core. In the stack's library.
 void Wifi_LwipInstall(void);
 
+/// The stack's side: starts looking up a name (or reads an address written as
+/// numbers) without waiting for the answer. One lookup at a time: this drops
+/// any earlier one. Needs the IP stack started (Wifi_InitDefault() without
+/// WIFI_LOCAL_ONLY) and, for a name, a connection to an access point.
+///
+/// @return
+///     As Wifi_LwipResolvePoll(): 1 found at once, 0 asked, -1 failed.
+int Wifi_LwipResolveBegin(const char *name);
+
+/// The stack's side: how the lookup is going. Call it as often as wanted; it
+/// never waits. lwIP gives up on a name after some seconds a server, so a
+/// caller that wants an answer sooner keeps its own time limit.
+///
+/// @param ipv4
+///     Where to write the address, in network byte order (as sin_addr.s_addr
+///     takes it), when found. May be NULL.
+///
+/// @return
+///     1 found, 0 still waiting, -1 failed (or nothing asked).
+int Wifi_LwipResolvePoll(uint32_t *ipv4);
+
+/// The stack's side: forgets the lookup going on. Its answer, if it comes,
+/// is dropped.
+void Wifi_LwipResolveCancel(void);
+
 #ifdef __cplusplus
 }
 #endif
