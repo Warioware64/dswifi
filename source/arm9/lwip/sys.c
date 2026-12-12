@@ -107,7 +107,7 @@ static sys_mbox_internal *get_mbox(sys_mbox_t value)
     if (magic != MBOX_MAGIC)
         return NULL;
 
-    if (index > MBOX_NUMBER)
+    if (index >= MBOX_NUMBER)
         return NULL;
 
     return dswifi_mbox[index];
@@ -219,15 +219,27 @@ u32_t sys_arch_mbox_fetch(sys_mbox_t *mbox, void **msg, u32_t timeout)
 {
     bool success = false;
 
+    // The signal sys_mbox_trypost() sends for this mailbox, so that a waiting
+    // thread wakes up when a message comes (and not only when its time is up).
+    uint32_t signal_id = (uintptr_t)mbox;
+
     if (timeout == 0)
     {
-        // A timeout of 0 means "no timeout"
+        // A timeout of 0 means "no timeout". The threads are cooperative:
+        // spinning here without yielding would keep out the very thread that
+        // would post the message, and hang the console.
+        uint32_t old_cpsr = cpsrCriticalSectionStart();
+
         while (1)
         {
             err_t err = sys_arch_mbox_tryfetch(mbox, msg);
             if ((unsigned long)err != SYS_MBOX_EMPTY)
                 break;
+
+            cothread_yield_signal(signal_id);
         }
+
+        cpsrCriticalSectionEnd(old_cpsr);
 
         success = true;
     }
@@ -242,11 +254,9 @@ u32_t sys_arch_mbox_fetch(sys_mbox_t *mbox, void **msg, u32_t timeout)
         }
         else
         {
-            // Use the same signal ID that other mailbox functions use so that
-            // this thread wakes up if either the timeout finishes or the
-            // mailbox has a message.
-            uint32_t signal_id = BIT(31) | (uintptr_t)mbox;
-
+            // The timer sends the same signal as a post, so that this thread
+            // wakes up if either the timeout finishes or the mailbox has a
+            // message.
             system_counter_task_t task;
             systemCounterTaskNewSendSignal(&task, signal_id,
                                            systemCounterMsecsToTicks(timeout));
@@ -289,7 +299,7 @@ void sys_mbox_free(sys_mbox_t *mbox)
     if (magic != MBOX_MAGIC)
         return;
 
-    if (index > MBOX_NUMBER)
+    if (index >= MBOX_NUMBER)
         return;
 
     int oldIME = enterCriticalSection();
