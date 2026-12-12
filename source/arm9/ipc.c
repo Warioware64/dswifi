@@ -25,6 +25,15 @@ static Wifi_MainStruct *WifiDataCached = NULL;
 volatile Wifi_MainStruct *WifiData = NULL;
 
 static volatile bool dswifi_running;
+// Whether the library's thread is still going (Wifi_Deinit() waits for it to
+// end before freeing what it reads).
+static volatile bool dswifi_thread_alive;
+
+// Set once the ARM7 has been told to stop, until it has: a call after one that
+// gave up carries on waiting instead of telling it again, up to the same time
+// limit (a caller that tries again each frame doesn't stretch it).
+static bool wifi_deinit_sent;
+static uint64_t wifi_deinit_end;
 
 void Wifi_CallSyncHandler(void)
 {
@@ -200,6 +209,8 @@ static int Wifi_Update_Thread(void *arg)
         cothread_yield_irq_or_signal(IRQ_VBLANK, DSWIFI_ARM9_SIGNAL);
     }
 
+    dswifi_thread_alive = false;
+
     return 0;
 }
 
@@ -359,6 +370,11 @@ bool Wifi_InitDefault(unsigned int flags)
     if ((flags & WIFI_ATTEMPT_DSI_MODE) && (flags & WIFI_LOCAL_ONLY))
         return false;
 
+    // A Wifi_Deinit() that gave up on the ARM7: finished now if the ARM7 has
+    // stopped since, refused otherwise (it is still using the old struct).
+    if (wifi_deinit_sent && !Wifi_Deinit())
+        return false;
+
     // Initialize the ARM7 side of the library and wait until it's ready
     if (!Wifi_InitIPC(flags))
         return false;
@@ -381,6 +397,7 @@ bool Wifi_InitDefault(unsigned int flags)
     fifoSetValue32Handler(FIFO_DSWIFI, wifiValue32Handler, 0);
 
     dswifi_running = true;
+    dswifi_thread_alive = true;
 
     // Increase the priority of this thread so that it always runs before
     // main(), which has priority 0
@@ -415,22 +432,49 @@ bool Wifi_InitDefault(unsigned int flags)
     return true;
 }
 
+// How long Wifi_Deinit() gives the ARM7 to stop, and the library's thread to
+// end, before it gives up. Both take a frame or two. An ARM7 that never answers
+// (a DSi wireless card gone, a stuck ARM7) left the caller waiting for good.
+#define WIFI_DEINIT_WAIT_MS 1000
+
 bool Wifi_Deinit(void)
 {
-    // Only allow deinitializing DSWifi if the current mode is "disabled" and a
-    // different mode hasn't been requested.
-    if ((WifiData->reqMode != WIFIMODE_DISABLED) ||
-        (WifiData->curMode != WIFIMODE_DISABLED))
-        return false;
+    if (WifiDataCached == NULL)
+        return true;
 
-    dswifi_running = false;
+    if (!wifi_deinit_sent)
+    {
+        // Only allow deinitializing DSWifi if the current mode is "disabled"
+        // and a different mode hasn't been requested.
+        if ((WifiData->reqMode != WIFIMODE_DISABLED) ||
+            (WifiData->curMode != WIFIMODE_DISABLED))
+            return false;
 
-    fifoSetValue32Handler(FIFO_DSWIFI, NULL, 0);
+        dswifi_running = false;
 
-    fifoSendValue32(FIFO_DSWIFI, WIFI_DEINIT);
+        fifoSetValue32Handler(FIFO_DSWIFI, NULL, 0);
 
-    while (WifiData->flags7 & WFLAG_ARM7_ACTIVE)
-        cothread_yield_irq(IRQ_VBLANK);
+        fifoSendValue32(FIFO_DSWIFI, WIFI_DEINIT);
+
+        // Wake the thread up so that it sees it has to end.
+        cothread_send_signal(DSWIFI_ARM9_SIGNAL);
+
+        wifi_deinit_sent = true;
+        wifi_deinit_end = systemCounterGetTicks() + systemCounterMsecsToTicks(WIFI_DEINIT_WAIT_MS);
+    }
+
+    // Plain yields rather than a wait on the vertical blank interrupt, so the
+    // time limit holds even if that interrupt never comes.
+    while ((WifiData->flags7 & WFLAG_ARM7_ACTIVE) || dswifi_thread_alive)
+    {
+        // Given up on: nothing is freed, as the ARM7 may still write to it.
+        if (systemCounterGetTicks() >= wifi_deinit_end)
+            return false;
+
+        cothread_yield();
+    }
+
+    wifi_deinit_sent = false;
 
 #ifdef DSWIFI_ENABLE_LWIP
     if (wifi_lwip_enabled)
