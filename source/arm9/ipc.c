@@ -382,15 +382,13 @@ bool Wifi_InitDefault(unsigned int flags)
 
     dswifi_running = true;
 
-    // TODO: Do we really need 8 KB for this stack?
-    cothread_t thread_id = cothread_create(Wifi_Update_Thread, NULL, 8 * 1024,
-                                           COTHREAD_DETACHED);
-    if (thread_id == -1)
-        libndsCrash("DSWiFi thread creation failed");
-
     // Increase the priority of this thread so that it always runs before
     // main(), which has priority 0
-    cothread_set_priority(thread_id, 32);
+    // TODO: Do we really need 8 KB for this stack?
+    cothread_t thread_id = cothread_create_priority(Wifi_Update_Thread, NULL, 8 * 1024,
+                                                    32, COTHREAD_DETACHED);
+    if (thread_id == -1)
+        libndsCrash("DSWiFi thread creation failed");
 
     if (flags & WFC_CONNECT)
     {
