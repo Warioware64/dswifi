@@ -1599,6 +1599,7 @@ void wifi_card_deinit(void)
 {
     wifi_sdio_enable_cardirq(false);
 
+    irqDisableAUX(IRQ_WIFI_SDIO_CARDIRQ);
 
     if (wifi_card_bInitted)
     {

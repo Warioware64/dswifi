@@ -66,8 +66,17 @@ static sys_mbox_internal *dswifi_mbox[MBOX_NUMBER];
 
 err_t sys_mbox_new(sys_mbox_t *mbox, int size)
 {
-    if (mbox == NULL)
+    if ((mbox == NULL) || (size == 0))
         return ERR_MEM;
+
+    sys_mbox_internal *m = malloc(sizeof(sys_mbox_internal) + sizeof(uintptr_t) * size);
+    if (m == NULL)
+    {
+        *mbox = 0;
+        return ERR_MEM;
+    }
+
+    uint32_t old_cpsr = cpsrCriticalSectionStart();
 
     int chosen = -1;
     for (int i = 0; i < MBOX_NUMBER; i++)
@@ -79,12 +88,9 @@ err_t sys_mbox_new(sys_mbox_t *mbox, int size)
         }
     }
     if (chosen == -1)
-        return ERR_MEM;
-
-    sys_mbox_internal *m = malloc(sizeof(sys_mbox_internal) + sizeof(uintptr_t) * size);
-    if (m == NULL)
     {
-        *mbox = 0;
+        free(m);
+        cpsrCriticalSectionEnd(old_cpsr);
         return ERR_MEM;
     }
 
@@ -95,6 +101,8 @@ err_t sys_mbox_new(sys_mbox_t *mbox, int size)
     m->out_ptr = 0;
 
     *mbox = MBOX_MAGIC | chosen;
+
+    cpsrCriticalSectionEnd(old_cpsr);
 
     return ERR_OK;
 }
@@ -117,7 +125,7 @@ err_t sys_mbox_trypost(sys_mbox_t *mbox, void *msg)
 {
     err_t ret = ERR_OK;
 
-    int oldIME = enterCriticalSection();
+    uint32_t old_cpsr = cpsrCriticalSectionStart();
 
     sys_mbox_internal *m = get_mbox(*mbox);
 
@@ -142,11 +150,11 @@ err_t sys_mbox_trypost(sys_mbox_t *mbox, void *msg)
         }
     }
 
-    leaveCriticalSection(oldIME);
-
     // Wake up all threads using this mailbox, even if we fail to add a new
     // entry to the mailbox.
     cothread_send_signal((uintptr_t)mbox);
+
+    cpsrCriticalSectionEnd(old_cpsr);
 
     return ret;
 }
@@ -158,6 +166,8 @@ err_t sys_mbox_trypost_fromisr(sys_mbox_t *mbox, void *msg)
 
 void sys_mbox_post(sys_mbox_t *mbox, void *msg)
 {
+    uint32_t old_cpsr = cpsrCriticalSectionStart();
+
     while (1)
     {
         err_t err = sys_mbox_trypost(mbox, msg);
@@ -173,13 +183,15 @@ void sys_mbox_post(sys_mbox_t *mbox, void *msg)
         // post the message again.
         cothread_yield_signal((uintptr_t)mbox);
     }
+
+    cpsrCriticalSectionEnd(old_cpsr);
 }
 
 u32_t sys_arch_mbox_tryfetch(sys_mbox_t *mbox, void **msg)
 {
     u32_t ret = 0;
 
-    int oldIME = enterCriticalSection();
+    uint32_t old_cpsr = cpsrCriticalSectionStart();
 
     sys_mbox_internal *m = get_mbox(*mbox);
 
@@ -207,10 +219,10 @@ u32_t sys_arch_mbox_tryfetch(sys_mbox_t *mbox, void **msg)
         }
     }
 
-    leaveCriticalSection(oldIME);
-
     // Wake up all threads using this mailbox even if the mailbox was empty.
     cothread_send_signal((uintptr_t)mbox);
+
+    cpsrCriticalSectionEnd(old_cpsr);
 
     return ret;
 }
@@ -219,24 +231,18 @@ u32_t sys_arch_mbox_fetch(sys_mbox_t *mbox, void **msg, u32_t timeout)
 {
     bool success = false;
 
-    // The signal sys_mbox_trypost() sends for this mailbox, so that a waiting
-    // thread wakes up when a message comes (and not only when its time is up).
-    uint32_t signal_id = (uintptr_t)mbox;
-
     if (timeout == 0)
     {
-        // A timeout of 0 means "no timeout". The threads are cooperative:
-        // spinning here without yielding would keep out the very thread that
-        // would post the message, and hang the console.
         uint32_t old_cpsr = cpsrCriticalSectionStart();
 
+        // A timeout of 0 means "no timeout"
         while (1)
         {
             err_t err = sys_arch_mbox_tryfetch(mbox, msg);
             if ((unsigned long)err != SYS_MBOX_EMPTY)
                 break;
 
-            cothread_yield_signal(signal_id);
+            cothread_yield_signal((uintptr_t)mbox);
         }
 
         cpsrCriticalSectionEnd(old_cpsr);
@@ -254,9 +260,11 @@ u32_t sys_arch_mbox_fetch(sys_mbox_t *mbox, void **msg, u32_t timeout)
         }
         else
         {
-            // The timer sends the same signal as a post, so that this thread
-            // wakes up if either the timeout finishes or the mailbox has a
-            // message.
+            // Use the same signal ID that other mailbox functions use so that
+            // this thread wakes up if either the timeout finishes or the
+            // mailbox has a message.
+            const uint32_t signal_id = (uintptr_t)mbox;
+
             system_counter_task_t task;
             systemCounterTaskNewSendSignal(&task, signal_id,
                                            systemCounterMsecsToTicks(timeout));
@@ -293,25 +301,22 @@ u32_t sys_arch_mbox_fetch(sys_mbox_t *mbox, void **msg, u32_t timeout)
 
 void sys_mbox_free(sys_mbox_t *mbox)
 {
+    uint32_t old_cpsr = cpsrCriticalSectionStart();
+
     unsigned int index = *mbox & 0xFF;
     unsigned int magic = *mbox & 0xFFFFFF00;
 
-    if (magic != MBOX_MAGIC)
-        return;
+    if ((magic != MBOX_MAGIC) || (index >= MBOX_NUMBER))
+        libndsCrash("mbox free invalid");
 
-    if (index >= MBOX_NUMBER)
-        return;
+    if (dswifi_mbox[index] == NULL)
+        libndsCrash("mbox free empty");
 
-    int oldIME = enterCriticalSection();
+    free(dswifi_mbox[index]);
+    dswifi_mbox[index] = NULL;
+    *mbox = 0; // Invalidate handle
 
-    if (dswifi_mbox[index] != NULL)
-    {
-        free(dswifi_mbox[index]);
-        dswifi_mbox[index] = NULL;
-        *mbox = 0; // Invalidate handle
-    }
-
-    leaveCriticalSection(oldIME);
+    cpsrCriticalSectionEnd(old_cpsr);
 }
 
 int sys_mbox_valid(sys_mbox_t *mbox)
