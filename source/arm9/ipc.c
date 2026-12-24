@@ -620,6 +620,25 @@ int Wifi_MultiplayerHostMode(int max_clients, size_t host_packet_size,
     return 0;
 }
 
+int Wifi_MultiplayerHostSetReplySize(size_t client_packet_size)
+{
+    if (WifiData->curLibraryMode != DSWIFI_MULTIPLAYER_HOST)
+        return -1;
+
+    // IEEE header, client AID, user data, FCS
+    size_t client_size = HDR_DATA_MAC_SIZE + 1 + client_packet_size + 4;
+
+    if (client_size > MAC_CLIENT_RX_SIZE)
+        return -1;
+
+    // The ARM7 reads this for every CMD frame it sends, and writes what it
+    // comes to in the frame, so there is nothing to wait for or to restart.
+    WifiData->reqReplyDataSize = client_size;
+    WifiData->curReplyDataSize = client_size;
+
+    return 0;
+}
+
 void Wifi_MultiplayerAllowNewClients(bool allow)
 {
     if (allow)

@@ -193,6 +193,18 @@ bool Wifi_MultiplayerClientMatchesMacAndAID(int aid, const void *macaddr)
 WifiFromHostPacketHandler wifi_from_host_packet_handler = NULL;
 WifiFromClientPacketHandler wifi_from_client_packet_handler = NULL;
 
+// Time for one reply, as the last CMD frame of the host said. Zero: none heard.
+static u16 wifi_mp_reply_time = 0;
+
+int Wifi_MultiplayerClientGetReplySize(void)
+{
+    // The formula of Wifi_TxArm9QueueFlushByCmd() the other way round. What the
+    // time covers besides the user data: client AID, FCS.
+    int bytes = ((int)wifi_mp_reply_time - 0xD2) / 4 - 1 - 4;
+
+    return bytes > 0 ? bytes : -1;
+}
+
 void Wifi_MultiplayerFromHostSetPacketHandler(WifiFromHostPacketHandler func)
 {
     wifi_from_host_packet_handler = func;
@@ -365,6 +377,9 @@ void Wifi_MultiplayerHandlePacketFromHost(const u8 *packet, size_t size)
     // Check that the source MAC is the BSSID we're connected to
     if (Wifi_CmpMacAddr(ieee->addr_3, WifiData->curAp.bssid) == 0)
         return;
+
+    if (type == WIFI_MPTYPE_CMD)
+        wifi_mp_reply_time = ((const MultiplayerHostIeeeDataFrame *)packet)->client_time;
 
     (*wifi_from_host_packet_handler)(type, (u32)(packet + header_size),
                                      size - header_size);

@@ -500,6 +500,35 @@ int Wifi_MultiplayerHostMode(int max_clients, size_t host_packet_size,
 ///     Returns 0 on success, -1 if the requested size is too big.
 int Wifi_MultiplayerClientMode(size_t client_packet_size);
 
+/// Changes the size of the client packets of a host that is already running.
+///
+/// Every CMD frame reserves enough time for all clients to reply with a packet
+/// of this size, whether they use it or not. A host that is sending a lot of
+/// data and only expects short replies can send more frames per second if it
+/// asks for less, and go back to the original size afterwards. It takes effect
+/// with the next CMD frame.
+///
+/// @warning
+///     A client that sends more than this talks over the next one. Clients have
+///     to check Wifi_MultiplayerClientGetReplySize() before they send anything.
+///
+/// @param client_packet_size
+///     Size of the user data sent in packets from the client to the host.
+///
+/// @return
+///     Returns 0 on success, -1 if the requested size is too big or if the
+///     library isn't in host mode.
+int Wifi_MultiplayerHostSetReplySize(size_t client_packet_size);
+
+/// Returns how much user data the host has room for in each reply.
+///
+/// The host says so in every CMD frame. It is the value it passed to
+/// Wifi_MultiplayerHostMode() or Wifi_MultiplayerHostSetReplySize().
+///
+/// @return
+///     Size in bytes, or -1 if no CMD frame has been received yet.
+int Wifi_MultiplayerClientGetReplySize(void);
+
 /// Allows or disallows new clients to connect to this console acting as host.
 ///
 /// By default, clients can connect to the host when in host mode. You should
