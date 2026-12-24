@@ -408,6 +408,11 @@ int wifi_lwip_init(void)
 
     tcpip_init(NULL, NULL); // lwip_init() is used when NO_SYS=1
 
+    // The thread of lwIP may run from here on, at the first moment this one
+    // waits for anything. From then on lwIP must only be used with the core
+    // locked, and it stops the program if it isn't.
+    sys_lock_tcpip_core();
+
     // Add our netif to LWIP (netif_add calls our driver initialization function)
     if (netif_add(&dswifi_netif,
                   NULL, NULL, NULL, // Initial IP, netmask and gateway
@@ -436,6 +441,8 @@ int wifi_lwip_init(void)
     netbiosns_set_name(dswifi_netif.hostname);
     netbiosns_init();
 #endif
+
+    sys_unlock_tcpip_core();
 
     dswifi_lwip_setup_io_posix();
 
