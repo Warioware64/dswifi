@@ -178,6 +178,33 @@ static int Wifi_FindMatchingAPFromWFC(Wifi_AccessPoint *match_dest)
     return -1;
 }
 
+// If the 64 characters are all hexadecimal digits, it saves them as the PMK of
+// the access point to connect to and returns true.
+static bool Wifi_ParsePmk(const char *digits)
+{
+    u8 pmk[32] = { 0 };
+
+    for (int i = 0; i < 64; i++)
+    {
+        char c = digits[i];
+        u8 value;
+
+        if (c >= '0' && c <= '9')
+            value = c - '0';
+        else if (c >= 'a' && c <= 'f')
+            value = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F')
+            value = c - 'A' + 10;
+        else
+            return false;
+
+        pmk[i / 2] |= (i & 1) ? value : (value << 4);
+    }
+
+    memcpy((void *)WifiData->curApSecurity.pmk, pmk, sizeof(pmk));
+    return true;
+}
+
 int Wifi_ConnectSecureAP(Wifi_AccessPoint *apdata, const void *key, size_t key_len)
 {
     wifi_connect_state = WIFI_CONNECT_ERROR;
@@ -201,6 +228,12 @@ int Wifi_ConnectSecureAP(Wifi_AccessPoint *apdata, const void *key, size_t key_l
     // Save password and tell the ARM7 to ignore WFC settings
     memset((void *)&(WifiData->curApSecurity), 0, sizeof(WifiData->curApSecurity));
     WifiData->reqFlags &= ~WFLAG_REQ_LOAD_WFC_KEY;
+
+    // A WPA password is 63 characters at most. 64 hexadecimal digits are the
+    // key itself (the PMK): with it, the ARM7 doesn't have to derive it, which
+    // takes it several seconds.
+    if ((key_len == 64) && Wifi_ParsePmk(key))
+        key_len = 0;
 
     if (key_len > 0)
     {
