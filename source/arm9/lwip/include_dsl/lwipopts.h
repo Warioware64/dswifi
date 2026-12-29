@@ -73,6 +73,13 @@
 void dswifi_set_errno(int err);
 #define set_errno(err) do { if (err) { dswifi_set_errno(err); } } while (0)
 
+// Nor can it have a semaphore in each thread's storage: each socket has its
+// own, as it had before (and full duplex, which needs the other, is off).
+#undef LWIP_NETCONN_SEM_PER_THREAD
+#define LWIP_NETCONN_SEM_PER_THREAD 0
+#undef LWIP_NETCONN_FULLDUPLEX
+#define LWIP_NETCONN_FULLDUPLEX     0
+
 // No diagnostics and no assertions: nothing to print them to, and the
 // program they are linked against need not carry printf for them.
 #define LWIP_NOASSERT

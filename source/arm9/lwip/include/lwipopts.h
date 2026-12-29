@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <sys/ioctl.h>
 
+#include "arm9/lwip/include/arch/sys_arch.h"
 #include "common/random.h"
 
 // Standard library settings
@@ -139,16 +140,33 @@ void sys_check_core_locking(void);
 #define LWIP_SOCKET                 1
 #define LWIP_COMPAT_SOCKETS         0
 
-#define LWIP_NETCONN_FULLDUPLEX     0
-
-// Maxmimum number of sockets
-#define MEMP_NUM_NETCONN            8
-
 // Skip values 0, 1 and 2 because they are used for stdin, stdout and stderr.
 #define LWIP_SOCKET_OFFSET          3
 
 #define SO_REUSE                    1
 #define LWIP_SO_RCVBUF              1
+
+// Netconn settings
+// ================
+
+// Keep the Netconn lwIP API private
+#define LWIP_NETCONN                0
+
+// Maxmimum number of sockets
+#define MEMP_NUM_NETCONN            8
+
+#define LWIP_NETCONN_FULLDUPLEX     1
+
+// Enable per-thread semaphores
+#define LWIP_NETCONN_SEM_PER_THREAD 1
+
+#define LWIP_NETCONN_THREAD_SEM_GET()   dswifi_lwip_netconn_thread_sem_get()
+#define LWIP_NETCONN_THREAD_SEM_ALLOC() dswifi_lwip_netconn_thread_sem_alloc()
+#define LWIP_NETCONN_THREAD_SEM_FREE()  dswifi_lwip_netconn_thread_sem_free()
+
+sys_sem_t *dswifi_lwip_netconn_thread_sem_get(void);
+void dswifi_lwip_netconn_thread_sem_alloc(void);
+void dswifi_lwip_netconn_thread_sem_free(void);
 
 // lwIP system integration settings
 // ================================
@@ -156,12 +174,9 @@ void sys_check_core_locking(void);
 // We will only have one netif
 #define LWIP_SINGLE_NETIF           1
 
-// Don't use the Netconn lwIP interface
-#define LWIP_NETCONN                0
-
-// Stack sizes for other threads
-#define SLIPIF_THREAD_STACKSIZE     4096
+// Settings of the TCPIP thread
 #define TCPIP_THREAD_STACKSIZE      4096
+#define TCPIP_THREAD_PRIO           5
 
 // Sizes of all mailboxes
 #define TCPIP_MBOX_SIZE             10

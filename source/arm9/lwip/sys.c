@@ -16,13 +16,15 @@
 sys_thread_t sys_thread_new(const char *name, lwip_thread_fn thread, void *arg,
                             int stacksize, int prio)
 {
-    (void)name;
-    (void)prio;
+    if (prio > 127)
+        prio = 127;
+    else if (prio < -128)
+        prio = -128;
 
-    cothread_t ret = cothread_create((cothread_entrypoint_t)(void *)thread, arg,
-                                     stacksize, COTHREAD_DETACHED);
+    cothread_t ret = cothread_create_priority((cothread_entrypoint_t)(void *)thread, arg,
+                                              stacksize, prio, COTHREAD_DETACHED);
     if (ret == -1)
-        libndsCrash(__func__);
+        libndsCrash(name);
 
     return ret;
 }
@@ -341,26 +343,37 @@ void sys_mbox_set_invalid(sys_mbox_t *mbox)
 
 err_t sys_mutex_new(sys_mutex_t *mutex)
 {
-    if (comutex_init(mutex))
-        return ERR_OK;
+    assert(mutex);
 
+    if (comutex_init(&(mutex->mutex)))
+    {
+        mutex->valid = true;
+        return ERR_OK;
+    }
+
+    mutex->valid = false;
     return ERR_MEM;
 }
 
 void sys_mutex_lock(sys_mutex_t *mutex)
 {
-    comutex_acquire(mutex);
+    assert(mutex);
+
+    comutex_acquire(&(mutex->mutex));
 }
 
 void sys_mutex_unlock(sys_mutex_t *mutex)
 {
-    comutex_release(mutex);
+    assert(mutex);
+
+    comutex_release(&(mutex->mutex));
 }
 
 void sys_mutex_free(sys_mutex_t *mutex)
 {
-    // Nothing to do
-    (void)mutex;
+    assert(mutex);
+
+    mutex->valid = false;
 }
 
 int sys_mutex_valid(sys_mutex_t *mutex)
@@ -368,37 +381,51 @@ int sys_mutex_valid(sys_mutex_t *mutex)
     if (mutex == NULL)
         return 0;
 
-    return 1;
+    if (mutex->valid)
+        return 1;
+    else
+        return 0;
 }
 
 void sys_mutex_set_invalid(sys_mutex_t *mutex)
 {
-    // Nothing to do
-    (void)mutex;
+    assert(mutex);
+
+    mutex->valid = false;
 }
 
 // ============================================================================
 
 err_t sys_sem_new(sys_sem_t *sem, u8_t count)
 {
-    if (cosema_init(sem, count))
-        return ERR_OK;
+    assert(sem);
 
+    if (cosema_init(&(sem->sem), count))
+    {
+        sem->valid = true;
+        return ERR_OK;
+    }
+
+    sem->valid = false;
     return ERR_MEM;
 }
 
 void sys_sem_signal(sys_sem_t *sem)
 {
-    cosema_signal(sem);
+    assert(sem);
+
+    cosema_signal(&(sem->sem));
 }
 
 u32_t sys_arch_sem_wait(sys_sem_t *sem, u32_t timeout)
 {
+    assert(sem);
+
     // The timeout is provided in milliseconds, but we need to use microseconds.
     // Note: A timeout of 0 ms means that it should never time out, but
     // cosema_wait_timeout() already works that way, so we don't need to do
     // anything special here.
-    bool success = cosema_wait_timeout(sem, timeout * 1000);
+    bool success = cosema_wait_timeout(&(sem->sem), timeout * 1000);
     if (!success)
         return SYS_ARCH_TIMEOUT;
 
@@ -408,8 +435,9 @@ u32_t sys_arch_sem_wait(sys_sem_t *sem, u32_t timeout)
 
 void sys_sem_free(sys_sem_t *sem)
 {
-    // Nothing to do
-    (void)sem;
+    assert(sem);
+
+    sem->valid = false;
 }
 
 int sys_sem_valid(sys_sem_t *sem)
@@ -417,14 +445,41 @@ int sys_sem_valid(sys_sem_t *sem)
     if (sem == NULL)
         return 0;
 
-    return 1;
+    if (sem->valid)
+        return 1;
+    else
+        return 0;
 }
 
 void sys_sem_set_invalid(sys_sem_t *sem)
 {
-    // Nothing to do
-    (void)sem;
+    assert(sem);
+
+    sem->valid = false;
 }
+
+// ============================================================================
+
+#if LWIP_NETCONN_SEM_PER_THREAD
+
+static thread_local sys_sem_t lwip_netconn_semaphore;
+
+sys_sem_t *dswifi_lwip_netconn_thread_sem_get(void)
+{
+    return &lwip_netconn_semaphore;
+}
+
+void dswifi_lwip_netconn_thread_sem_alloc(void)
+{
+    sys_sem_new(&lwip_netconn_semaphore, 0);
+}
+
+void dswifi_lwip_netconn_thread_sem_free(void)
+{
+    sys_sem_free(&lwip_netconn_semaphore);
+}
+
+#endif // LWIP_NETCONN_SEM_PER_THREAD
 
 // ============================================================================
 
@@ -438,7 +493,7 @@ static cothread_t lwip_core_lock_holder_thread_id;
 
 void sys_lock_tcpip_core(void)
 {
-    if (!comutex_acquire_timeout(&lock_tcpip_core, LWIP_CORE_LOCK_TIMEOUT_US))
+    if (!comutex_acquire_timeout(&(lock_tcpip_core.mutex), LWIP_CORE_LOCK_TIMEOUT_US))
         libndsCrash("lwIP core lock held too long");
     lwip_core_lock_holder_thread_id = cothread_get_current();
 }
