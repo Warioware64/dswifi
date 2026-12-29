@@ -14,6 +14,7 @@
 #include "arm7/access_point.h"
 #include "arm7/debug.h"
 #include "arm7/ipc.h"
+#include "arm7/setup.h"
 #include "arm7/twl/ath/wmi.h"
 #include "arm7/twl/ath/mbox.h"
 #include "arm7/twl/ieee/wpa.h"
@@ -876,6 +877,16 @@ void wmi_scan_mode_start(void)
     leaveCriticalSection(lock);
 }
 
+// Each command sent to the card holds the CPU for about two milliseconds, and
+// this thread runs before the main loop of the program. Between commands sent
+// in a row, let the program run (its sound, for example) until the next VBlank
+// or the next time the thread is signalled. Only call this from the thread, with
+// interrupts enabled.
+static void wmi_let_program_run(void)
+{
+    cothread_yield_irq_or_signal(IRQ_VBLANK, DSWIFI_ARM7_SIGNAL);
+}
+
 void wmi_scan_mode_tick(void)
 {
     if (!device_num_channels)
@@ -898,8 +909,11 @@ void wmi_scan_mode_tick(void)
             return;
 
         wmi_set_channel_params(mhz);
+        wmi_let_program_run();
         wmi_set_scan_params(1, 20, 50, 0);
+        wmi_let_program_run();
         wmi_set_bss_filter(1,0);
+        wmi_let_program_run();
 
         wmi_start_scan();
     }
@@ -959,9 +973,12 @@ void wmi_connect(void)
     }
 
     wmi_set_bss_filter(4, 0); // current beacon
+    wmi_let_program_run();
     wmi_set_scan_params(5, 200, 200, 200);
+    wmi_let_program_run();
 
     wmi_set_channel_params(wifi_channel_to_mhz(WifiData->curAp.channel));
+    wmi_let_program_run();
 
     //u16 tmp16 = 0xFFF;
     //wmi_send_pkt(WMI_SET_FIXRATES_CMD, MBOXPKT_REQACK, &tmp16, sizeof(tmp16));
@@ -973,23 +990,30 @@ void wmi_connect(void)
     wmi_idk = 0x2008;
     wmi_send_pkt(WMI_SYNCHRONIZE_CMD, MBOXPKT_REQACK, &tmp8, sizeof(tmp8)); // 0x2008?
     wmi_idk = 0;
+    wmi_let_program_run();
 
     tmp8 = 2;
     wmi_send_pkt(WMI_SET_POWER_MODE_CMD, MBOXPKT_REQACK, &tmp8, sizeof(tmp8));
+    wmi_let_program_run();
 
     tmp8 = 0;
     wmi_send_pkt(WMI_SYNCHRONIZE_CMD, MBOXPKT_REQACK, &tmp8, sizeof(tmp8)); // 0x0?
+    wmi_let_program_run();
 
     wmi_create_pstream();
+    wmi_let_program_run();
 
     tmp8 = 0;
     wmi_send_pkt(WMI_SET_WSC_STATUS_CMD, MBOXPKT_REQACK, &tmp8, sizeof(tmp8));
+    wmi_let_program_run();
 
     tmp8 = 5; // 5 seconds
     wmi_send_pkt(WMI_SET_DISCONNECT_TIMEOUT_CMD, MBOXPKT_REQACK, &tmp8, sizeof(tmp8));
+    wmi_let_program_run();
 
     tmp8 = 0;
     wmi_send_pkt(WMI_SET_KEEPALIVE_CMD, MBOXPKT_REQACK, &tmp8, sizeof(tmp8));
+    wmi_let_program_run();
 
     wmi_connect_cmd();
 }
