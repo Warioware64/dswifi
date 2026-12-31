@@ -397,6 +397,13 @@ int Wifi_AssocStatus(void)
                     return ASSOCSTATUS_ASSOCIATED;
                 }
 
+                // The AP was lost before it gave us an address
+                if (WifiData->curMode == WIFIMODE_CANNOTCONNECT)
+                {
+                    wifi_connect_state = WIFI_CONNECT_ERROR;
+                    return ASSOCSTATUS_CANNOTCONNECT;
+                }
+
                 // TODO: If it times out or it fails:
                 //{
                 //    Wifi_DisconnectAP();
@@ -414,6 +421,17 @@ int Wifi_AssocStatus(void)
         }
         case WIFI_CONNECT_DONE:
         {
+            // The ARM7 leaves connected mode by itself when the AP is lost. In
+            // Internet mode, tell the program, so that it can connect again: it
+            // needs to call Wifi_DisconnectAP() and start from there. In local
+            // multiplayer mode the host may be back at any time, and the
+            // program has its own ways to know if it's still there.
+            if (WifiData->curLibraryMode == DSWIFI_INTERNET &&
+                WifiData->curMode == WIFIMODE_CANNOTCONNECT)
+            {
+                wifi_connect_state = WIFI_CONNECT_ERROR;
+                return ASSOCSTATUS_CANNOTCONNECT;
+            }
             return ASSOCSTATUS_ASSOCIATED;
         }
         case WIFI_CONNECT_SEARCHING_WFC: // Search nintendo WFC data for a suitable AP
